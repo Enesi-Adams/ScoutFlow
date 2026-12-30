@@ -1,0 +1,4 @@
+# backend/requirements.txt
+fastapi[standard]
+pydantic-settings
+httpx
