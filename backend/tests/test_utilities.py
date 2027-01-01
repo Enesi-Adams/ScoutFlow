@@ -1,9 +1,16 @@
+import re
 from pathlib import Path
 
 import pytest
 
 from app import utilities
-from app.utilities import EnvLoadError, get_env_vars, load_dotenv_file
+from app.utilities import (
+    EnvLoadError,
+    UtilityError,
+    generate_unique_id,
+    get_env_vars,
+    load_dotenv_file,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -108,3 +115,24 @@ def test_malformed_dotenv_line_raises_env_load_error(tmp_path: Path) -> None:
 def test_empty_names_list_raises_env_load_error() -> None:
     with pytest.raises(EnvLoadError):
         get_env_vars([])
+
+
+
+def test_generate_unique_id_format_and_uniqueness() -> None:
+    first = generate_unique_id("Reddit")
+    second = generate_unique_id("Reddit")
+
+    assert first.startswith("Reddit-")
+    assert re.fullmatch(r"Reddit-\d{12}", first)
+    assert first != second
+
+
+def test_generate_unique_id_custom_digits_and_validation() -> None:
+    prefixed = generate_unique_id("Geoapify", digits=6)
+    assert re.fullmatch(r"Geoapify-\d{6}", prefixed)
+
+    with pytest.raises(UtilityError):
+        generate_unique_id("")
+
+    with pytest.raises(UtilityError):
+        generate_unique_id("Reddit", digits=2)

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
+import secrets
 from collections.abc import Iterable
 from pathlib import Path
 from typing import overload
@@ -146,3 +148,19 @@ def get_env_vars(
     if single_mode:
         return results[cleaned_names[0]]
     return results
+
+
+
+
+
+def generate_unique_id(prefix: str, *, digits: int = 12) -> str:
+    """Return '<prefix>-<unique_digits>' for labeling records before saving."""
+    if not isinstance(prefix, str) or not prefix.strip():
+        raise UtilityError("Prefix must be a non-empty string.")
+    if isinstance(digits, bool) or not isinstance(digits, int) or digits < 4 or digits > 32:
+        raise UtilityError("digits must be an integer between 4 and 32.")
+
+    cleaned_prefix = re.sub(r"\s+", "-", prefix.strip())
+    upper_bound = 10**digits
+    number = secrets.randbelow(upper_bound)
+    return f"{cleaned_prefix}-{number:0{digits}d}"

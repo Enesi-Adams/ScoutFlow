@@ -3,12 +3,26 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "data" / "scoutflow_local.db"
+
+_DB_LOCKS_GUARD = threading.Lock()
+_DB_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _get_db_lock(db_path: Path) -> threading.Lock:
+    resolved = db_path.resolve()
+    with _DB_LOCKS_GUARD:
+        lock = _DB_LOCKS.get(resolved)
+        if lock is None:
+            lock = threading.Lock()
+            _DB_LOCKS[resolved] = lock
+        return lock
 
 
 class LocalDatabaseError(Exception):
@@ -29,7 +43,7 @@ class SQLiteLocal:
         self.collection = self._validate_collection(collection)
         self.data = data
         self.db_path = Path(db_path).resolve() if db_path is not None else DEFAULT_DB_PATH.resolve()
-        self._lock = threading.Lock()
+        self._lock = _get_db_lock(self.db_path)
 
         self._init_db()
 
@@ -43,17 +57,41 @@ class SQLiteLocal:
         return collection.strip()
 
     def _connect(self) -> sqlite3.Connection:
-        try:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA synchronous=NORMAL;")
-            return conn
-        except sqlite3.Error as exc:
-           raise LocalDatabaseError(
-                f"Failed to connect to SQLite at {self.db_path}: {exc}"
-            ) from exc
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        last_exc: sqlite3.Error | None = None
+
+        for attempt in range(5):
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(
+                    str(self.db_path),
+                    timeout=30.0,
+                    check_same_thread=False,
+                )
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=30000;")
+                conn.execute("PRAGMA journal_mode=WAL;")
+                conn.execute("PRAGMA synchronous=NORMAL;")
+                return conn
+            except sqlite3.OperationalError as exc:
+                last_exc = exc
+                if conn is not None:
+                    conn.close()
+                if "locked" in str(exc).lower() and attempt < 4:
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                break
+            except sqlite3.Error as exc:
+                if conn is not None:
+                    conn.close()
+                raise LocalDatabaseError(
+                    f"Failed to connect to SQLite at {self.db_path}: {exc}"
+                ) from exc
+
+        raise LocalDatabaseError(
+            f"Failed to connect to SQLite at {self.db_path}: {last_exc}"
+        ) from last_exc
+
     def _init_db(self) -> None:
         with self._lock:
             conn = self._connect()
